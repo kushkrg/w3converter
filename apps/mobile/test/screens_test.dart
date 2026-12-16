@@ -1,0 +1,184 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:w3converter/app.dart';
+import 'package:w3converter/engine/fake_engine.dart';
+import 'package:w3converter/engine/pdf_engine.dart';
+import 'package:w3converter/screens/reader_screen.dart';
+import 'package:w3converter/screens/result_screen.dart';
+import 'package:w3converter/state/app_state.dart';
+import 'package:w3converter/state/library.dart';
+import 'package:w3converter/tools/tools.dart';
+
+void main() {
+  late Directory dir;
+  late FakeEngine engine;
+  late AppState state;
+
+  Future<void> start(WidgetTester tester, {UpdateInfo update = UpdateInfo.none}) async {
+    await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      dir = await Directory.systemTemp.createTemp('w3c');
+      engine = FakeEngine(update: update);
+      state = AppState(
+        engine: engine,
+        library: Library(Directory('${dir.path}/W3Converter')),
+        prefs: await SharedPreferences.getInstance(),
+      );
+    });
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.75;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(W3App(state: state));
+    // Let the shell's start-up work (file list, incoming files, update check) finish.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+  }
+
+  Future<InputFile> pdf(String name) async {
+    final f = File('${dir.path}/in/$name');
+    await f.parent.create(recursive: true);
+    await f.writeAsString('%PDF-1.7');
+    return InputFile(path: f.path, name: name, bytes: 1000, mime: 'application/pdf');
+  }
+
+  Future<void> openTool(WidgetTester tester, String title) async {
+    await tester.scrollUntilVisible(find.text(title), 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+  }
+
+  /// Taps, then gives real file work and the fake engine time to finish.
+  Future<void> tapAndSettle(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('home shows the scan button, all tools and the privacy line', (tester) async {
+    await start(tester);
+    expect(find.text('Scan a document'), findsOneWidget);
+    expect(find.text('Works offline. Your files never leave this phone.'), findsOneWidget);
+    for (final t in Tool.values) {
+      await tester.scrollUntilVisible(find.text(t.title), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text(t.title), findsOneWidget);
+    }
+    expect(find.byKey(const Key('update-card')), findsNothing);
+  });
+
+  testWidgets('a new Play version shows "Update the app", which starts the update', (tester) async {
+    await start(tester, update: const UpdateInfo(available: true, priority: 2, flexible: true));
+    expect(find.byKey(const Key('update-card')), findsOneWidget);
+    expect(find.text('New version available'), findsOneWidget);
+    await tester.tap(find.text('Update the app'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    expect(engine.updateStarted, isTrue);
+    expect(find.text('Downloading update…'), findsOneWidget);
+
+    engine.emit(const EngineEvent(EngineEventKind.updateDownloaded));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    await tester.tap(find.text('Restart'));
+    await tester.pump();
+    expect(engine.updateCompleted, isTrue);
+  });
+
+  testWidgets('"Later" hides the update card', (tester) async {
+    await start(tester, update: const UpdateInfo(available: true, flexible: true));
+    await tester.tap(find.text('Later'));
+    await tester.pump();
+    expect(find.byKey(const Key('update-card')), findsNothing);
+  });
+
+  testWidgets('merge: pick two PDFs, merge, see the result', (tester) async {
+    await start(tester);
+    final a = await tester.runAsync(() => pdf('Invoice.pdf'));
+    final b = await tester.runAsync(() => pdf('Receipt.pdf'));
+    engine.nextPick.addAll([a!, b!]);
+
+    await openTool(tester, 'Merge');
+    await tapAndSettle(tester, find.byKey(const Key('choose')));
+    expect(find.text('Invoice.pdf'), findsOneWidget);
+    expect(find.text('Receipt.pdf'), findsOneWidget);
+
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ResultScreen), findsOneWidget);
+    expect(engine.runs.single.op, 'merge');
+    expect(engine.runs.single.args['inputs'], [a.path, b.path]);
+    expect((engine.runs.single.args['output'] as String).endsWith('/Invoice merged.pdf'), isTrue);
+    expect(state.files.map((f) => f.name), contains('Invoice merged.pdf'));
+  });
+
+  testWidgets('protect: the two passwords must match', (tester) async {
+    await start(tester);
+    engine.nextPick.add((await tester.runAsync(() => pdf('Contract.pdf')))!);
+    await openTool(tester, 'Protect');
+    await tapAndSettle(tester, find.byKey(const Key('choose')));
+
+    await tester.enterText(find.byKey(const Key('password')), 'secret1');
+    await tester.enterText(find.byKey(const Key('password2')), 'secret2');
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    expect(find.text('The two passwords are not the same.'), findsOneWidget);
+    expect(engine.runs, isEmpty);
+
+    await tester.enterText(find.byKey(const Key('password2')), 'secret1');
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(engine.runs.single.op, 'protect');
+    expect(engine.runs.single.args['password'], 'secret1');
+    expect(find.text('Opening it now needs the password you chose.'), findsOneWidget);
+  });
+
+  testWidgets('a locked PDF sends the user to Unlock first', (tester) async {
+    await start(tester);
+    final locked = (await tester.runAsync(() => pdf('Bank statement.pdf')))!;
+    engine.locked = {locked.path};
+    engine.nextPick.add(locked);
+    await openTool(tester, 'Compress');
+    await tapAndSettle(tester, find.byKey(const Key('choose')));
+    expect(find.textContaining('locked with a password'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Unlock it'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Type the password'), findsOneWidget);
+  });
+
+  testWidgets('split: a wrong page range is explained, a right one runs', (tester) async {
+    await start(tester);
+    engine.pageCount = 5;
+    engine.nextPick.add((await tester.runAsync(() => pdf('Book.pdf')))!);
+    await openTool(tester, 'Split');
+    await tapAndSettle(tester, find.byKey(const Key('choose')));
+
+    await tester.enterText(find.byKey(const Key('range')), '4-9');
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    expect(find.text('This file has 5 pages.'), findsWidgets);
+    expect(engine.runs, isEmpty);
+
+    await tester.enterText(find.byKey(const Key('range')), '2-3');
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(engine.runs.single.args['pages'], [
+      {'index': 1, 'rotate': 0},
+      {'index': 2, 'rotate': 0},
+    ]);
+    expect((engine.runs.single.args['output'] as String).endsWith('/Book pages 2-3.pdf'), isTrue);
+  });
+
+  testWidgets('a PDF opened from another app opens in the reader', (tester) async {
+    await start(tester);
+    engine.incoming.add((await tester.runAsync(() => pdf('Ticket.pdf')))!);
+    engine.emit(const EngineEvent(EngineEventKind.incoming));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    expect(find.text('Ticket.pdf'), findsOneWidget);
+  });
+}
