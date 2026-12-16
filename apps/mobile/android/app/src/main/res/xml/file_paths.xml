@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Files W3Converter can hand to other apps (share, open with): only its own outputs and cache. -->
+<!-- What W3Converter can hand to other apps when the user taps Share or Open: only the PDFs it
+     made and the copies of files the user gave it. Never the rest of its private storage
+     (for example the saved signature). -->
 <paths>
-    <files-path name="outputs" path="." />
-    <cache-path name="cache" path="." />
+    <files-path name="outputs" path="W3Converter/" />
+    <cache-path name="picked" path="picked/" />
 </paths>

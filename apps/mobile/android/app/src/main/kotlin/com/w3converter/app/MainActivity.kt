@@ -93,7 +93,7 @@ class MainActivity : FlutterFragmentActivity() {
             return@registerForActivityResult
         }
         jobs.execute {
-            val file = copyIn(pdf.uri, "Scan.pdf")
+            val file = copyIn(pdf.uri, "Scan.pdf", fromScanner = true)
             main.post { result.success(file?.plus(mapOf("pages" to pdf.pageCount))) }
         }
     }
@@ -182,7 +182,13 @@ class MainActivity : FlutterFragmentActivity() {
             "openWith" -> openWith(call.argument<String>("path") ?: "", result)
             "openUrl" -> {
                 try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: "")))
+                    val url = Uri.parse(call.argument<String>("url") ?: "")
+                    // Only web pages: never intents, files or other apps' private links.
+                    if (url.scheme != "https" || url.host.isNullOrEmpty()) {
+                        result.success(false)
+                        return
+                    }
+                    startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
                     result.success(true)
                 } catch (e: Exception) {
                     result.success(false)
@@ -207,8 +213,10 @@ class MainActivity : FlutterFragmentActivity() {
                         main.post { result.success(bytes) }
                     } catch (e: PasswordException) {
                         main.post { result.error("password", "This file is locked with a password", null) }
-                    } catch (e: Exception) {
-                        main.post { result.error("bad_pdf", e.message, null) }
+                    } catch (e: Throwable) {
+                        // Broken or hostile PDFs: report, never crash (includes OutOfMemoryError
+                        // and StackOverflowError from deeply nested files).
+                        main.post { result.error("bad_pdf", null, null) }
                     }
                 }
             }
@@ -279,8 +287,9 @@ class MainActivity : FlutterFragmentActivity() {
                 main.post { result.error("password", "This file is locked with a password", null) }
             } catch (e: OutOfMemoryError) {
                 main.post { result.error("memory", "The phone ran out of memory for this file", null) }
-            } catch (e: Exception) {
-                main.post { result.error("failed", e.message ?: e.javaClass.simpleName, null) }
+            } catch (e: Throwable) {
+                // Includes StackOverflowError from deeply nested (possibly hostile) PDFs.
+                main.post { result.error("failed", e.javaClass.simpleName, null) }
             } finally {
                 if (id != null) cancelled.remove(id)
             }
@@ -320,20 +329,62 @@ class MainActivity : FlutterFragmentActivity() {
         null
     }
 
+    /**
+     * Whether a link another app handed us is safe to read. Only content:// links from other
+     * apps: a file:// link or a link to our own FileProvider could trick the app into copying
+     * its own private files (for example a saved signature) out to the sender.
+     */
+    private fun isForeignContent(uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
+        val authority = uri.authority ?: return false
+        return authority != "$packageName.files" && !authority.startsWith("$packageName.")
+    }
+
     /** Copies a file the user handed over into the app's own cache, keeping its name. */
-    private fun copyIn(uri: Uri, fallbackName: String = "Document"): Map<String, Any>? {
+    private fun copyIn(uri: Uri, fallbackName: String = "Document", fromScanner: Boolean = false): Map<String, Any>? {
+        // The scanner's result comes straight from Google Play services' callback (often a
+        // file:// link in our own cache), not from another app, so it skips the check.
+        if (!fromScanner && !isForeignContent(uri)) return null
+        val folder = File(pickedDir(), System.nanoTime().toString())
         return try {
-            val raw = displayName(uri) ?: uri.lastPathSegment ?: fallbackName
-            val name = raw.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_").take(120).ifBlank { fallbackName }
-            val folder = File(pickedDir(), System.nanoTime().toString()).apply { mkdirs() }
+            val raw = (if (uri.scheme == "content") displayName(uri) else null) ?: uri.lastPathSegment ?: fallbackName
+            var name = raw.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1F]"), "_").trim().take(120)
+            if (name.isBlank() || name.all { it == '.' }) name = fallbackName
+            folder.mkdirs()
             val file = File(folder, name)
-            contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
-                ?: return null
+            // Never write outside the folder made for this file.
+            if (file.canonicalFile.parentFile != folder.canonicalFile) return null
+            val copied = contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { out -> copyLimited(input, out) }
+            } ?: return null
+            if (!copied) {
+                folder.deleteRecursively()
+                return null
+            }
             val mime = contentResolver.getType(uri) ?: ""
             mapOf("path" to file.absolutePath, "name" to name, "bytes" to file.length(), "mime" to mime)
         } catch (e: Exception) {
+            folder.deleteRecursively()
             null
         }
+    }
+
+    /** Copies at most [MAX_INPUT_BYTES]; false if the file is bigger (it is not kept). */
+    private fun copyLimited(input: java.io.InputStream, out: java.io.OutputStream): Boolean {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return true
+            total += n
+            if (total > MAX_INPUT_BYTES) return false
+            out.write(buffer, 0, n)
+        }
+    }
+
+    companion object {
+        /** Biggest file W3Converter takes in: keeps a hostile or mistaken share from filling the phone. */
+        const val MAX_INPUT_BYTES = 1024L * 1024 * 1024
     }
 
     private fun shareUri(path: String): Uri = FileProvider.getUriForFile(this, "$packageName.files", File(path))
@@ -388,6 +439,7 @@ class MainActivity : FlutterFragmentActivity() {
                 uris?.let { incoming.addAll(it) }
             }
         }
+        incoming.retainAll { isForeignContent(it) }
         // Handled once: a screen rotation must not hand the same files over again.
         intent.action = null
     }

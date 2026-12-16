@@ -308,6 +308,14 @@ class _ToolScreenState extends State<ToolScreen> {
         } catch (_) {
           await _app.library.delete(output);
           rethrow;
+        } finally {
+          // The signature picture was only needed for this job.
+          final image = args['image'];
+          if (image is String) {
+            try {
+              await File(image).delete();
+            } catch (_) {}
+          }
         }
         if (mounted) setState(() => _part++);
       }

@@ -324,6 +324,8 @@ object PdfOps {
 
     private fun shrinkOne(doc: PDDocument, image: PDImageXObject, quality: Int, maxSide: Int): PDImageXObject? {
         if (image.width * image.height < 120 * 120) return null
+        // A huge picture (or a file that claims one) would need gigabytes to decode: keep it.
+        if (image.width.toLong() * image.height > 40_000_000L) return null
         if (image.cosObject.containsKey(COSName.SMASK) || image.isStencil) return null
         val original = image.cosObject.length
         var bitmap: Bitmap = image.image ?: return null

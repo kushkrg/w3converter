@@ -75,4 +75,13 @@ dependencies {
     // "Update available" prompt from Google Play.
     implementation("com.google.android.play:app-update:2.1.0")
     implementation("androidx.core:core:1.13.1")
+    // PdfBox-Android brings Bouncy Castle 1.70, which has known CVEs (DoS and timing issues in
+    // parts W3Converter never uses). Pin the current release so the app ships no known-vulnerable copy.
+    constraints {
+        listOf("bcprov", "bcpkix", "bcutil").forEach { lib ->
+            implementation("org.bouncycastle:$lib-jdk15to18:1.82") {
+                because("Bouncy Castle 1.70 has published CVEs")
+            }
+        }
+    }
 }

@@ -8,6 +8,10 @@ on:
     paths: ['apps/mobile/**', '.github/workflows/android-app.yml']
   workflow_dispatch:
 
+# The job only reads the code; it cannot push, comment or change settings.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Analyze, test and build
@@ -17,14 +21,14 @@ jobs:
       run:
         working-directory: apps/mobile
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: 3.38.7
           channel: stable
@@ -71,12 +75,20 @@ jobs:
             echo "::error::The release app must not have the INTERNET permission"; exit 1
           fi
           "$BT/aapt2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label):"
+          echo "Bouncy Castle in the app:"
+          (cd android && ./gradlew -q app:dependencies --configuration releaseRuntimeClasspath) | grep -i "org.bouncycastle" | sort -u | tee /tmp/bc.txt
+          if grep -E "jdk15to18:1\.70( |$)" /tmp/bc.txt | grep -v -- "->" | grep -q .; then
+            echo "::error::Bouncy Castle 1.70 (known CVEs) is still in the app"; exit 1
+          fi
           ls -l "$APK" build/app/outputs/bundle/release/app-release.aab
 
-      - uses: actions/upload-artifact@v4
+      # Smaller APKs, one per phone type, for installing by hand while testing.
+      - run: flutter build apk --release --split-per-abi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: w3converter-${{ github.run_number }}
           path: |
-            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/mobile/build/app/outputs/flutter-apk/*.apk
             apps/mobile/build/app/outputs/bundle/release/app-release.aab
           retention-days: 14
