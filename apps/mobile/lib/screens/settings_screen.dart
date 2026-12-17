@@ -6,7 +6,7 @@ import '../theme/app_theme.dart';
 import '../version.dart';
 import '../widgets/common.dart';
 
-const privacyPolicyUrl = 'https://w3converter.com/privacy';
+const privacyPolicyUrl = 'https://games.codingcush.com/privacy/#w3converter';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -99,13 +99,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text('Version $appVersion'),
               trailing: _checking ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
               onTap: _checking ? null : _checkUpdates,
-            ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              leading: const Icon(Icons.language),
-              title: const Text('w3converter.com'),
-              trailing: const Icon(Icons.open_in_new, size: 20),
-              onTap: () => state.engine.openUrl('https://w3converter.com'),
             ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),

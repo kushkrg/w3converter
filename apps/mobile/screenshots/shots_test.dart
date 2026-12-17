@@ -18,6 +18,13 @@ class _Engine extends FakeEngine {
   final page = File('screenshots/page.png').readAsBytesSync();
   @override
   Future<Uint8List> render(String path, int page, int width) async => this.page;
+
+  // Realistic sizes for the result screen.
+  @override
+  Future<JobResult> run(String op, Map<String, Object?> args, {required String jobId, ProgressCallback? onProgress}) async {
+    final r = await super.run(op, args, jobId: jobId, onProgress: onProgress);
+    return JobResult(path: r.path, pages: 4, bytes: 1180000, before: op == 'compress' ? 3400000 : null);
+  }
 }
 
 Future<void> _font(String family, List<String> files) async {
@@ -49,7 +56,7 @@ void main() {
       engine = _Engine(update: update);
       state = AppState(engine: engine, library: lib, prefs: await SharedPreferences.getInstance());
     });
-    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.physicalSize = const Size(1080, 2160);
     tester.view.devicePixelRatio = 2.75;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(W3App(state: state));
@@ -68,7 +75,7 @@ void main() {
   }
 
   testWidgets('home light', (tester) async {
-    await setup(tester, update: const UpdateInfo(available: true, flexible: true, priority: 1));
+    await setup(tester);
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('home_light.png'));
   });
 
@@ -103,5 +110,37 @@ void main() {
     await tester.tap(find.text('Settings'));
     await settle(tester);
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('settings_dark.png'));
+  });
+
+  testWidgets('merge list', (tester) async {
+    final (_, engine, dir) = await setup(tester);
+    final files = <InputFile>[];
+    for (final n in ['Invoice March.pdf', 'Invoice April.pdf', 'Receipts.pdf']) {
+      final f = File('${dir.path}/$n');
+      await tester.runAsync(() => f.writeAsBytes(List.filled(420000, 1)));
+      files.add(InputFile(path: f.path, name: n, bytes: 420000 + n.length * 31000, mime: 'application/pdf'));
+    }
+    engine.nextPick.addAll(files);
+    await tester.tap(find.text('Merge'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('choose')));
+    await settle(tester);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('merge.png'));
+  });
+
+  testWidgets('organise pages', (tester) async {
+    final (_, engine, dir) = await setup(tester);
+    engine.pageCount = 6;
+    final f = File('${dir.path}/Lease agreement.pdf');
+    await tester.runAsync(() => f.writeAsBytes(List.filled(900000, 1)));
+    engine.nextPick.add(InputFile(path: f.path, name: 'Lease agreement.pdf', bytes: 900000, mime: 'application/pdf'));
+    await tester.scrollUntilVisible(find.text('Organise'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Organise'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('choose')));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Turn right').at(1));
+    await settle(tester);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('organise.png'));
   });
 }
