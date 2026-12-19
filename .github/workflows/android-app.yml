@@ -52,7 +52,23 @@ jobs:
             echo "::warning::No upload key secrets: building with the debug key (not for Google Play)."
             exit 0
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload.jks
+          # Pasted secrets often carry a stray space or newline; drop it.
+          KEY_ALIAS="$(printf '%s' "$KEY_ALIAS" | tr -d '[:space:]')"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/upload.jks
+          # Fail early with a readable message if the password or alias does not match the file.
+          if ! keytool -list -keystore android/app/upload.jks -storepass "$KEYSTORE_PASSWORD" > /tmp/keys.txt 2>&1; then
+            echo "::error::The keystore password does not open this keystore (or the base64 is not a keystore)."
+            sed 's/^/  /' /tmp/keys.txt | head -5
+            exit 1
+          fi
+          ALIASES="$(grep -E ', (PrivateKeyEntry|trustedCertEntry|SecretKeyEntry),' /tmp/keys.txt | cut -d, -f1)"
+          # Match the alias without regard to case and use the keystore's own spelling.
+          MATCH="$(printf '%s\n' "$ALIASES" | grep -ixF "$KEY_ALIAS" | head -n 1 || true)"
+          if [ -z "$MATCH" ]; then
+            echo "::error::W3C_UPLOAD_KEY_ALIAS is not in the keystore. Aliases in the keystore: $(printf '%s' "$ALIASES" | tr '\n' ' ')"
+            exit 1
+          fi
+          KEY_ALIAS="$MATCH"
           {
             echo "storeFile=upload.jks"
             echo "storePassword=$KEYSTORE_PASSWORD"
