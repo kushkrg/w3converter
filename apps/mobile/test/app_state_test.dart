@@ -11,7 +11,10 @@ import 'package:w3converter/state/library.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Future<(AppState, FakeEngine)> make({UpdateInfo update = UpdateInfo.none, Map<String, Object> prefs = const {}}) async {
+  Future<(AppState, FakeEngine)> make({
+    UpdateInfo update = UpdateInfo.none,
+    Map<String, Object> prefs = const {},
+  }) async {
     SharedPreferences.setMockInitialValues(prefs);
     final engine = FakeEngine(update: update);
     final dir = await Directory.systemTemp.createTemp('w3c');
@@ -37,7 +40,9 @@ void main() {
   });
 
   test('ordinary update shows the card and does not force anything', () async {
-    final (state, engine) = await make(update: const UpdateInfo(available: true, priority: 1, flexible: true, immediate: true));
+    final (state, engine) = await make(
+      update: const UpdateInfo(available: true, priority: 1, flexible: true, immediate: true),
+    );
     await state.checkForUpdate();
     expect(state.updateStage, UpdateStage.available);
     expect(state.showUpdateBanner, isTrue);
@@ -73,5 +78,34 @@ void main() {
     expect(state.showUpdateBanner, isTrue);
     await state.installUpdate();
     expect(engine.updateCompleted, isTrue);
+  });
+
+  test('organiser: favourites, folders and tags follow a rename and go with a delete', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('w3c');
+    final library = Library(Directory('${dir.path}/W3Converter'));
+    final state = AppState(engine: FakeEngine(), library: library, prefs: await SharedPreferences.getInstance());
+    final a = await library.newPath('Rent');
+    await File(a).writeAsString('%PDF');
+    final b = await library.newPath('Bill');
+    await File(b).writeAsString('%PDF');
+    await state.refreshFiles();
+    SavedFile named(String n) => state.files.firstWhere((f) => f.name == n);
+
+    final folder = await state.createFolder('Home');
+    await state.moveToFolder(named('Rent.pdf'), folder);
+    await state.setFavourite(named('Rent.pdf'), true);
+    await state.setTags(named('Rent.pdf'), ['2026']);
+    await state.setFavourite(named('Bill.pdf'), true);
+
+    await state.renameFile(a, 'Rent December');
+    final m = state.metaOf(named('Rent December.pdf'));
+    expect((m.folder, m.favourite), ('Home', true));
+    expect(m.tags, {'2026'});
+
+    await state.deleteFile(b);
+    expect(state.organizer.of('Bill.pdf').isEmpty, isTrue);
+    expect(File('${dir.path}/organizer.json').existsSync(), isTrue);
+    await dir.delete(recursive: true);
   });
 }

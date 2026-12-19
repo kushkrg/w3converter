@@ -181,4 +181,45 @@ void main() {
     expect(find.byType(ReaderScreen), findsOneWidget);
     expect(find.text('Ticket.pdf'), findsOneWidget);
   });
+
+  testWidgets('files: star, folder and search narrow the list', (tester) async {
+    await start(tester);
+    await tester.runAsync(() async {
+      for (final n in ['Rent', 'Passport', 'Electricity bill']) {
+        await File(await state.library.newPath(n)).writeAsString('%PDF-1.7');
+      }
+      await state.refreshFiles();
+      final passport = state.files.firstWhere((f) => f.name == 'Passport.pdf');
+      await state.setFavourite(passport, true);
+      final folder = await state.createFolder('Bills');
+      await state.moveToFolder(state.files.firstWhere((f) => f.name == 'Electricity bill.pdf'), folder);
+      await state.setTags(passport, ['ID']);
+    });
+    await tester.pump();
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Files')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rent.pdf'), findsOneWidget);
+
+    await tester.tap(find.textContaining('Favourites ·'));
+    await tester.pumpAndSettle();
+    expect(find.text('Passport.pdf'), findsOneWidget);
+    expect(find.text('Rent.pdf'), findsNothing);
+
+    await tester.ensureVisible(find.textContaining('Bills ·'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Bills ·'));
+    await tester.pumpAndSettle();
+    expect(find.text('Electricity bill.pdf'), findsOneWidget);
+    expect(find.text('Passport.pdf'), findsNothing);
+
+    await tester.ensureVisible(find.textContaining('All ·'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('All ·'));
+    await tester.tap(find.byTooltip('Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search')), 'id');
+    await tester.pumpAndSettle();
+    expect(find.text('Passport.pdf'), findsOneWidget);
+    expect(find.text('Rent.pdf'), findsNothing);
+  });
 }

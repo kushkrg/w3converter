@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/pdf_engine.dart';
 import 'library.dart';
+import 'organizer.dart';
 
 enum PageSize { a4, letter }
 
@@ -61,22 +63,86 @@ class AppState extends ChangeNotifier {
   bool _filesLoaded = false;
   bool get filesLoaded => _filesLoaded;
 
+  /// Folders, tags, favourites and "recently opened", kept next to the library folder.
+  late final Organizer organizer = Organizer(
+    File('${library.folder.parent.path}${Platform.pathSeparator}organizer.json'),
+  );
+  bool _organizerLoaded = false;
+  int _refreshes = 0;
+
   Future<void> refreshFiles() async {
-    _files = await library.list();
+    // When two refreshes overlap, only the newest one's list is used.
+    final mine = ++_refreshes;
+    if (!_organizerLoaded) {
+      // A few kilobytes at most: read it at once so nothing can change it half-loaded.
+      organizer.loadSync();
+      _organizerLoaded = true;
+    }
+    final files = await library.list();
+    if (mine != _refreshes) return;
+    _files = files;
     _filesLoaded = true;
+    if (organizer.prune({for (final f in _files) f.name})) await _saveOrganizer();
     notifyListeners();
   }
 
   Future<void> deleteFile(String path) async {
     await library.delete(path);
+    organizer.forget(_name(path));
+    await _saveOrganizer();
     await refreshFiles();
   }
 
   Future<String> renameFile(String path, String newName) async {
     final renamed = await library.rename(path, newName);
+    organizer.renamed(_name(path), _name(renamed));
+    await _saveOrganizer();
     await refreshFiles();
     return renamed;
   }
+
+  static String _name(String path) => path.substring(path.lastIndexOf(Platform.pathSeparator) + 1);
+
+  Future<void> _saveOrganizer() async {
+    try {
+      await organizer.save();
+    } on FileSystemException {
+      // Organisation is a convenience: a failed write must not break the file action.
+    }
+  }
+
+  Future<void> _organize(void Function() change) async {
+    change();
+    notifyListeners();
+    await _saveOrganizer();
+  }
+
+  // ------------------------------------------------------------------ organiser
+
+  FileMeta metaOf(SavedFile file) => organizer.of(file.name);
+
+  /// Makes a folder (or finds the one with that name) and returns its name.
+  Future<String?> createFolder(String name) async {
+    String? made;
+    await _organize(() => made = organizer.addFolder(name));
+    return made;
+  }
+
+  Future<bool> renameFolder(String from, String to) async {
+    var ok = false;
+    await _organize(() => ok = organizer.renameFolder(from, to));
+    return ok;
+  }
+
+  Future<void> deleteFolder(String name) => _organize(() => organizer.deleteFolder(name));
+
+  Future<void> moveToFolder(SavedFile file, String? folder) => _organize(() => organizer.moveTo(file.name, folder));
+
+  Future<void> setTags(SavedFile file, Iterable<String> tags) => _organize(() => organizer.setTags(file.name, tags));
+
+  Future<void> setFavourite(SavedFile file, bool value) => _organize(() => organizer.setFavourite(file.name, value));
+
+  Future<void> markOpened(SavedFile file) => _organize(() => organizer.markOpened(file.name, DateTime.now()));
 
   // ------------------------------------------------------------------ updates
 
@@ -90,8 +156,7 @@ class AppState extends ChangeNotifier {
 
   /// Whether the home screen shows the update card.
   bool get showUpdateBanner =>
-      !_bannerHidden && _updateStage != UpdateStage.none ||
-      _updateStage == UpdateStage.downloaded;
+      !_bannerHidden && _updateStage != UpdateStage.none || _updateStage == UpdateStage.downloaded;
 
   /// Asks Google Play whether a newer version exists. An important release
   /// (priority 4–5) opens Play's full-screen update straight away; anything else shows a
