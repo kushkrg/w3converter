@@ -108,4 +108,23 @@ void main() {
     expect(File('${dir.path}/organizer.json').existsSync(), isTrue);
     await dir.delete(recursive: true);
   });
+
+  test('app lock needs a screen lock and a successful check', () async {
+    final (state, engine) = await make();
+    engine.lockAvailable = false;
+    expect(await state.setAppLock(true), isNotNull);
+    expect(state.appLock, isFalse);
+
+    engine.lockAvailable = true;
+    engine.authResult = false;
+    expect(await state.setAppLock(true), isNull);
+    expect(state.appLock, isFalse);
+
+    engine.authResult = true;
+    await state.setAppLock(true);
+    expect(state.appLock, isTrue);
+    await state.setAppLock(false);
+    expect(state.appLock, isFalse);
+    expect(engine.authCalls, 3);
+  });
 }

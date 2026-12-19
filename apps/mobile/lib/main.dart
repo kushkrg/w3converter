@@ -25,6 +25,10 @@ Future<void> main() async {
 void _registerLicences() {
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(['Inter (font)'], await rootBundle.loadString('assets/licenses/Inter-OFL.txt'));
+    yield LicenseEntryWithLineBreaks(
+      ['Noto Sans Devanagari (font)'],
+      await rootBundle.loadString('assets/licenses/NotoSansDevanagari-OFL.txt'),
+    );
     yield const LicenseEntryWithLineBreaks(
       ['PdfBox-Android'],
       'Copyright Apache Software Foundation and Tom Roush.\n\n'

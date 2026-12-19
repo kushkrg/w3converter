@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +13,7 @@ import '../util/format.dart';
 import '../util/page_ranges.dart';
 import '../widgets/common.dart';
 import '../widgets/page_image.dart';
+import '../widgets/redact_view.dart';
 import '../widgets/sign_view.dart';
 import 'result_screen.dart';
 
@@ -31,6 +33,23 @@ const _compressLevels = [
   (title: 'Balanced', body: 'Good for email and uploads.', quality: 60, maxSide: 1600),
   (title: 'Strong', body: 'Smallest file. Pictures look softer.', quality: 42, maxSide: 1100),
 ];
+
+/// Where page numbers go, and how they read.
+const _numberPositions = [
+  (value: 'bottom-center', label: 'Bottom'),
+  (value: 'bottom-right', label: 'Bottom right'),
+  (value: 'top-right', label: 'Top right'),
+];
+const _numberFormats = [
+  (value: 'n', label: '1'),
+  (value: 'page-n', label: 'Page 1'),
+  (value: 'n-of-total', label: '1 / 10'),
+  (value: 'page-n-of-total', label: 'Page 1 of 10'),
+];
+const _watermarkColors = [(value: 'grey', label: 'Grey'), (value: 'red', label: 'Red'), (value: 'blue', label: 'Blue')];
+
+/// Watermarks use the PDF's built-in font, which has Western European letters only.
+bool watermarkTextOk(String text) => text.runes.every((r) => (r >= 0x20 && r <= 0x7E) || (r >= 0xA0 && r <= 0xFF));
 
 const _margins = [(label: 'None', pt: 0.0), (label: 'Small', pt: 14.0), (label: 'Normal', pt: 32.0)];
 
@@ -91,6 +110,33 @@ class _ToolScreenState extends State<ToolScreen> {
   // Sign.
   SignPlacement? _placement;
 
+  // Text from scan.
+  bool _hindi = false;
+
+  // Fill form.
+  PdfForm? _form;
+  final _fieldText = <String, TextEditingController>{};
+  final _answers = <String, Object?>{};
+  bool _flatten = false;
+
+  // Redact.
+  List<RedactBox> _boxes = const [];
+
+  // Page numbers.
+  String _numPosition = 'bottom-center';
+  String _numFormat = 'n';
+  final _numStart = TextEditingController(text: '1');
+  bool _skipFirst = false;
+  String? _numError;
+
+  // Watermark.
+  final _wmText = TextEditingController(text: 'CONFIDENTIAL');
+  double _wmOpacity = 0.25;
+  double _wmScale = 0.6;
+  bool _wmDiagonal = true;
+  String _wmColor = 'grey';
+  String? _wmError;
+
   PdfInfo? get _info => _inputs.isEmpty ? null : _infos[_inputs.first.path];
 
   @override
@@ -106,6 +152,11 @@ class _ToolScreenState extends State<ToolScreen> {
     _range.dispose();
     _password.dispose();
     _password2.dispose();
+    _numStart.dispose();
+    _wmText.dispose();
+    for (final c in _fieldText.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -144,6 +195,10 @@ class _ToolScreenState extends State<ToolScreen> {
       for (final f in chosen) {
         _infos[f.path] = await _engine.info(f.path);
       }
+      PdfForm? form;
+      if (tool == Tool.fillForm && _infos[chosen.first.path]?.encrypted == false) {
+        form = await _engine.formFields(chosen.first.path);
+      }
       if (!mounted) return;
       setState(() {
         _problem = null;
@@ -163,7 +218,13 @@ class _ToolScreenState extends State<ToolScreen> {
           } else if (info.pages == 0) {
             _problem = 'This PDF has no pages.';
             _stage = _Stage.pick;
+          } else if (tool == Tool.fillForm && (form == null || form.fields.isEmpty)) {
+            _problem = form?.xfa == true
+                ? 'This form is made with Adobe XFA, which only Adobe apps can fill.'
+                : 'This PDF has no boxes to fill in. To write on any PDF, use Sign to add your signature.';
+            _stage = _Stage.pick;
           } else {
+            if (form != null) _setForm(form);
             _pages = [for (var i = 0; i < info.pages; i++) _PageItem(i)];
             _stage = _Stage.options;
           }
@@ -177,6 +238,33 @@ class _ToolScreenState extends State<ToolScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _setForm(PdfForm form) {
+    for (final c in _fieldText.values) {
+      c.dispose();
+    }
+    _fieldText.clear();
+    _answers.clear();
+    _form = form;
+    for (final f in form.fields) {
+      if (f.kind == FormFieldKind.text) _fieldText[f.name] = TextEditingController(text: f.value as String? ?? '');
+    }
+  }
+
+  /// Only answers the person changed are written, so untouched fields stay exactly as they were.
+  Map<String, Object?> _formValues() {
+    final out = <String, Object?>{};
+    for (final f in _form?.fields ?? const <PdfFormField>[]) {
+      if (f.readOnly) continue;
+      if (f.kind == FormFieldKind.text) {
+        final t = _fieldText[f.name]!.text;
+        if (t != (f.value as String? ?? '')) out[f.name] = t;
+      } else if (_answers.containsKey(f.name)) {
+        out[f.name] = _answers[f.name];
+      }
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ running
@@ -249,6 +337,57 @@ class _ToolScreenState extends State<ToolScreen> {
         }
         setState(() => _passwordError = null);
         return [('unlock', {'input': input, 'password': _password.text}, '$_base unlocked')];
+      case Tool.ocr:
+        return [('ocr', {'input': input, 'hindi': _hindi}, '$_base searchable')];
+      case Tool.fillForm:
+        return [('fill', {'input': input, 'values': _formValues(), 'flatten': _flatten}, '$_base filled')];
+      case Tool.redact:
+        if (_boxes.isEmpty) return null;
+        return [('redact', {'input': input, 'boxes': [for (final b in _boxes) b.toMap()]}, '$_base redacted')];
+      case Tool.clean:
+        return [('clean', {'input': input}, '$_base clean')];
+      case Tool.pageNumbers:
+        final start = int.tryParse(_numStart.text.trim());
+        setState(() => _numError = start == null || start < 0 || start > 99999 ? 'Type a number, such as 1.' : null);
+        if (_numError != null) return null;
+        return [
+          (
+            'numbers',
+            {
+              'input': input,
+              'position': _numPosition,
+              'format': _numFormat,
+              'start': start,
+              'skipFirst': _skipFirst,
+              'size': 11.0,
+            },
+            '$_base numbered',
+          ),
+        ];
+      case Tool.watermark:
+        final text = _wmText.text.trim();
+        String? error;
+        if (text.isEmpty) {
+          error = 'Type the words to show.';
+        } else if (!watermarkTextOk(text)) {
+          error = 'For now a watermark can use English letters, numbers and common signs only.';
+        }
+        setState(() => _wmError = error);
+        if (error != null) return null;
+        return [
+          (
+            'watermark',
+            {
+              'input': input,
+              'text': text,
+              'opacity': _wmOpacity,
+              'scale': _wmScale,
+              'diagonal': _wmDiagonal,
+              'color': _wmColor,
+            },
+            '$_base watermarked',
+          ),
+        ];
       case Tool.sign:
         final pl = _placement;
         if (pl == null) return null;
@@ -364,6 +503,12 @@ class _ToolScreenState extends State<ToolScreen> {
         results: results,
         before: tool == Tool.compress ? (results.first.before ?? _inputs.first.bytes) : null,
         passwordNote: tool == Tool.protect,
+        note: switch (tool) {
+          Tool.redact => 'Pages with black boxes are now pictures, so what was under the boxes is gone for good.',
+          Tool.clean => results.first.report.isEmpty ? 'This PDF had nothing hidden to remove. The copy is clean.' : null,
+          Tool.ocr => 'You can now search this PDF and select its text in any PDF app.',
+          _ => null,
+        },
       ),
     ));
   }
@@ -475,6 +620,12 @@ class _ToolScreenState extends State<ToolScreen> {
     final body = switch (tool) {
       Tool.imagesToPdf || Tool.merge => _orderedFiles(),
       Tool.organise => _organise(),
+      Tool.redact => RedactView(
+          path: _inputs.first.path,
+          pageCount: _info!.pages,
+          onChanged: (b) => setState(() => _boxes = b),
+        ),
+      Tool.fillForm => _formBody(),
       Tool.sign => SignView(
           path: _inputs.first.path,
           pageCount: _info!.pages,
@@ -490,6 +641,7 @@ class _ToolScreenState extends State<ToolScreen> {
       Tool.imagesToPdf => _inputs.isNotEmpty,
       Tool.organise => _pages.isNotEmpty,
       Tool.sign => _placement != null,
+      Tool.redact => _boxes.isNotEmpty,
       _ => true,
     };
     return Column(
@@ -653,8 +805,208 @@ class _ToolScreenState extends State<ToolScreen> {
             style: theme.textTheme.bodyMedium,
           ),
         ];
+      case Tool.ocr:
+        return [
+          Text('Which writing is in this PDF?', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('English and others')),
+              ButtonSegment(value: true, label: Text('Hindi')),
+            ],
+            selected: {_hindi},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => setState(() => _hindi = s.first),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'W3Converter reads the words in scanned pages on this phone and adds them to the PDF, '
+            'so you can search it and copy its text. The pages look exactly the same.',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ];
+      case Tool.clean:
+        return [
+          Text('What gets removed', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+          for (final line in const [
+            'Author, title, app name and dates saved in the file',
+            'Hidden metadata (XMP)',
+            'Camera, date and GPS location inside photos',
+            'Attached files and scripts',
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.remove_circle_outline, size: 20, color: theme.colorScheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(line, style: theme.textTheme.bodyLarge)),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text('The pages look exactly the same. You get a clean copy; the original is not changed.', style: theme.textTheme.bodyMedium),
+        ];
+      case Tool.pageNumbers:
+        return [
+          Text('Where', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          SegmentedButton<String>(
+            segments: [for (final p in _numberPositions) ButtonSegment(value: p.value, label: Text(p.label))],
+            selected: {_numPosition},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => setState(() => _numPosition = s.first),
+          ),
+          const SizedBox(height: 20),
+          Text('Style', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final f in _numberFormats)
+                ChoiceChip(
+                  label: Text(f.label),
+                  selected: _numFormat == f.value,
+                  onSelected: (_) => setState(() => _numFormat = f.value),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            key: const Key('number-start'),
+            controller: _numStart,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: 'First number', errorText: _numError),
+            onChanged: (_) {
+              if (_numError != null) setState(() => _numError = null);
+            },
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _skipFirst,
+            onChanged: (v) => setState(() => _skipFirst = v),
+            title: const Text('Leave the first page blank'),
+            subtitle: const Text('For a cover page'),
+          ),
+        ];
+      case Tool.watermark:
+        return [
+          TextField(
+            key: const Key('watermark-text'),
+            controller: _wmText,
+            textCapitalization: TextCapitalization.characters,
+            maxLength: 60,
+            decoration: InputDecoration(labelText: 'Words to show', errorText: _wmError, errorMaxLines: 3),
+            onChanged: (_) => setState(() => _wmError = null),
+          ),
+          const SizedBox(height: 8),
+          _WatermarkPreview(
+            text: _wmText.text.trim().isEmpty ? ' ' : _wmText.text.trim(),
+            opacity: _wmOpacity,
+            scale: _wmScale,
+            diagonal: _wmDiagonal,
+            color: switch (_wmColor) {
+              'red' => const Color(0xFFD91A1A),
+              'blue' => const Color(0xFF1A4DD9),
+              _ => const Color(0xFF737373),
+            },
+          ),
+          const SizedBox(height: 16),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('Diagonal')),
+              ButtonSegment(value: false, label: Text('Straight')),
+            ],
+            selected: {_wmDiagonal},
+            showSelectedIcon: false,
+            onSelectionChanged: (s) => setState(() => _wmDiagonal = s.first),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final c in _watermarkColors)
+                ChoiceChip(label: Text(c.label), selected: _wmColor == c.value, onSelected: (_) => setState(() => _wmColor = c.value)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text('Size', style: theme.textTheme.titleSmall),
+          Slider(value: _wmScale, min: 0.3, max: 0.9, onChanged: (v) => setState(() => _wmScale = v)),
+          Text('How see-through', style: theme.textTheme.titleSmall),
+          Slider(value: _wmOpacity, min: 0.1, max: 0.6, onChanged: (v) => setState(() => _wmOpacity = v)),
+        ];
       default:
         return const [];
+    }
+  }
+
+  /// Fill form: one input for each field of the form.
+  Widget _formBody() {
+    final theme = Theme.of(context);
+    final fields = _form?.fields ?? const <PdfFormField>[];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      children: [
+        _fileHeader(),
+        const SizedBox(height: 16),
+        Text(
+          fields.length == 1 ? '1 box to fill in.' : '${fields.length} boxes to fill in.',
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 12),
+        for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _fieldEditor(f)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _flatten,
+          onChanged: (v) => setState(() => _flatten = v),
+          title: const Text('Lock the answers'),
+          subtitle: const Text('They become part of the page and cannot be changed later.'),
+        ),
+      ],
+    );
+  }
+
+  Widget _fieldEditor(PdfFormField f) {
+    final label = f.label.isEmpty ? f.name : f.label;
+    switch (f.kind) {
+      case FormFieldKind.text:
+        return TextField(
+          key: Key('field-${f.name}'),
+          controller: _fieldText[f.name],
+          enabled: !f.readOnly,
+          minLines: 1,
+          maxLines: f.multiline ? 5 : 1,
+          maxLength: f.maxLength > 0 ? f.maxLength : null,
+          decoration: InputDecoration(labelText: label),
+        );
+      case FormFieldKind.check:
+        return CheckboxListTile(
+          key: Key('field-${f.name}'),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _answers[f.name] as bool? ?? (f.value == true),
+          onChanged: f.readOnly ? null : (v) => setState(() => _answers[f.name] = v ?? false),
+          title: Text(label),
+        );
+      case FormFieldKind.radio:
+      case FormFieldKind.choice:
+        final values = f.kind == FormFieldKind.choice && f.optionValues.length == f.options.length ? f.optionValues : f.options;
+        final current = (_answers[f.name] ?? f.value) as String?;
+        return DropdownButtonFormField<String>(
+          key: Key('field-${f.name}'),
+          initialValue: values.contains(current) ? current : null,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: label),
+          items: [
+            for (var i = 0; i < values.length; i++)
+              DropdownMenuItem(value: values[i], child: Text(f.options[i], overflow: TextOverflow.ellipsis)),
+          ],
+          onChanged: f.readOnly ? null : (v) => setState(() => _answers[f.name] = v),
+        );
     }
   }
 
@@ -956,6 +1308,57 @@ class _ChoiceCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small page with the watermark on it, so the person sees the result before saving.
+class _WatermarkPreview extends StatelessWidget {
+  const _WatermarkPreview({
+    required this.text,
+    required this.opacity,
+    required this.scale,
+    required this.diagonal,
+    required this.color,
+  });
+
+  final String text;
+  final double opacity;
+  final double scale;
+  final bool diagonal;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        width: 150,
+        height: 212,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: W3Colors.of(context).border),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final span = diagonal ? math.sqrt(box.maxWidth * box.maxWidth + box.maxHeight * box.maxHeight) : box.maxWidth;
+            return Center(
+              child: Transform.rotate(
+                angle: diagonal ? -math.atan2(box.maxHeight, box.maxWidth) : 0,
+                child: SizedBox(
+                  width: span * scale,
+                  child: FittedBox(
+                    child: Text(
+                      text,
+                      style: TextStyle(fontWeight: FontWeight.bold, color: color.withValues(alpha: opacity)),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

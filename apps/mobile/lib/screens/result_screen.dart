@@ -1,15 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../engine/pdf_engine.dart';
 import '../state/library.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
+import '../widgets/common.dart';
 import '../widgets/file_actions.dart';
 import '../widgets/page_image.dart';
 
 /// The last step of every tool: what was made, and Share / Open / Save.
 class ResultScreen extends StatelessWidget {
-  const ResultScreen({super.key, required this.title, required this.results, this.before, this.passwordNote = false});
+  const ResultScreen({
+    super.key,
+    required this.title,
+    required this.results,
+    this.before,
+    this.passwordNote = false,
+    this.note,
+  });
 
   final String title;
   final List<JobResult> results;
@@ -17,6 +26,9 @@ class ResultScreen extends StatelessWidget {
   /// The input size, for compress.
   final int? before;
   final bool passwordNote;
+
+  /// A sentence about the result, shown under the summary.
+  final String? note;
 
   String get _name => results.first.path.substring(results.first.path.lastIndexOf('/') + 1);
 
@@ -79,6 +91,40 @@ class ResultScreen extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium,
                     ),
+                  ],
+                  if (note != null) ...[
+                    const SizedBox(height: 8),
+                    Text(note!, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                  ],
+                  if (r.report.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Card(
+                      key: const Key('result-report'),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final line in r.report)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 3),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.check, size: 18, color: colors.success),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: Text(line, style: theme.textTheme.bodyMedium)),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (r.text != null) ...[
+                    const SizedBox(height: 16),
+                    _TextCard(text: r.text!),
                   ],
                   const SizedBox(height: 24),
                   if (single)
@@ -159,4 +205,46 @@ class ResultScreen extends StatelessWidget {
   SavedFile _saved(JobResult r) => SavedFile(path: r.path, bytes: r.bytes, modified: DateTime.now());
 
   void _open(BuildContext context, JobResult r) => openReader(context, _saved(r));
+}
+
+/// The words read from a scan, with a button to copy them.
+class _TextCard extends StatelessWidget {
+  const _TextCard({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final empty = text.trim().isEmpty;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              empty ? 'No words were found. Try a clearer scan.' : text,
+              maxLines: 6,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (!empty)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const Key('copy-text'),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: text));
+                    if (context.mounted) showMessage(context, 'Text copied');
+                  },
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy all text'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

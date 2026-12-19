@@ -23,6 +23,7 @@ class AppState extends ChangeNotifier {
   static const _kTheme = 'theme';
   static const _kPageSize = 'pageSize';
   static const _kUpdateDismissed = 'updateDismissedVersionDay';
+  static const _kAppLock = 'appLock';
 
   final PdfEngine engine;
   final Library library;
@@ -48,6 +49,23 @@ class AppState extends ChangeNotifier {
     _pageSize = size;
     _prefs.setString(_kPageSize, size.name);
     notifyListeners();
+  }
+
+  /// Whether opening the app asks for the fingerprint, face or screen lock.
+  bool get appLock => _prefs.getBool(_kAppLock) ?? false;
+
+  /// Turns the app lock on or off after the person proves it is them.
+  /// Returns a sentence to show when it could not be changed.
+  Future<String?> setAppLock(bool on) async {
+    if (on == appLock) return null;
+    if (on && !await engine.canLockApp()) {
+      return 'Set a screen lock or fingerprint in your phone settings first.';
+    }
+    final ok = await engine.authenticate(on ? 'Turn on app lock' : 'Turn off app lock');
+    if (!ok) return null;
+    await _prefs.setBool(_kAppLock, on);
+    notifyListeners();
+    return null;
   }
 
   /// US and Canada use Letter paper; everyone else uses A4.

@@ -17,11 +17,16 @@ void main() {
   late FakeEngine engine;
   late AppState state;
 
-  Future<void> start(WidgetTester tester, {UpdateInfo update = UpdateInfo.none}) async {
+  Future<void> start(
+    WidgetTester tester, {
+    UpdateInfo update = UpdateInfo.none,
+    Map<String, Object> prefs = const {},
+    bool authResult = true,
+  }) async {
     await tester.runAsync(() async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(prefs);
       dir = await Directory.systemTemp.createTemp('w3c');
-      engine = FakeEngine(update: update);
+      engine = FakeEngine(update: update)..authResult = authResult;
       state = AppState(
         engine: engine,
         library: Library(Directory('${dir.path}/W3Converter')),
@@ -46,6 +51,9 @@ void main() {
 
   Future<void> openTool(WidgetTester tester, String title) async {
     await tester.scrollUntilVisible(find.text(title), 200, scrollable: find.byType(Scrollable).first);
+    // Bring the tile to the middle so the bottom bar does not cover it.
+    Scrollable.ensureVisible(tester.element(find.text(title)), alignment: 0.5);
+    await tester.pumpAndSettle();
     await tester.tap(find.text(title));
     await tester.pumpAndSettle();
   }
@@ -221,5 +229,123 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Passport.pdf'), findsOneWidget);
     expect(find.text('Rent.pdf'), findsNothing);
+  });
+
+  Future<void> chooseOne(WidgetTester tester, String tool, String file) async {
+    engine.nextPick.add((await tester.runAsync(() => pdf(file)))!);
+    await openTool(tester, tool);
+    await tapAndSettle(tester, find.byKey(const Key('choose')));
+  }
+
+  Future<void> runIt(WidgetTester tester) async {
+    await tester.ensureVisible(find.byKey(const Key('start')));
+    await tapAndSettle(tester, find.byKey(const Key('start')));
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('text from scan: Hindi choice is sent and the text can be copied', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Text from scan', 'Scan.pdf');
+    await tester.tap(find.text('Hindi'));
+    await tester.pump();
+    await runIt(tester);
+    expect(engine.runs.single.op, 'ocr');
+    expect(engine.runs.single.args['hindi'], isTrue);
+    expect(find.byType(ResultScreen), findsOneWidget);
+    expect(find.text('Hello from the scan'), findsOneWidget);
+    expect(find.byKey(const Key('copy-text')), findsOneWidget);
+  });
+
+  testWidgets('privacy clean lists what it removed', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Privacy clean', 'Photo report.pdf');
+    await runIt(tester);
+    expect(engine.runs.single.op, 'clean');
+    expect(find.text('Document details: Author, Producer'), findsOneWidget);
+  });
+
+  testWidgets('watermark refuses letters the PDF font lacks, then runs', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Watermark', 'Offer.pdf');
+    await tester.enterText(find.byKey(const Key('watermark-text')), 'गोपनीय');
+    await runIt(tester);
+    expect(engine.runs, isEmpty);
+    expect(find.textContaining('English letters'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('watermark-text')), 'DRAFT');
+    await runIt(tester);
+    expect(engine.runs.single.op, 'watermark');
+    expect(engine.runs.single.args['text'], 'DRAFT');
+  });
+
+  testWidgets('page numbers: style, first number and cover page', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Page numbers', 'Thesis.pdf');
+    await tester.tap(find.text('Page 1 of 10'));
+    await tester.enterText(find.byKey(const Key('number-start')), '3');
+    await tester.ensureVisible(find.text('Leave the first page blank'));
+    await tester.tap(find.text('Leave the first page blank'));
+    await tester.pump();
+    await runIt(tester);
+    final args = engine.runs.single.args;
+    expect((args['format'], args['start'], args['skipFirst']), ('page-n-of-total', 3, true));
+  });
+
+  testWidgets('fill form: only changed answers are sent', (tester) async {
+    await start(tester);
+    engine.form = const PdfForm(
+      fields: [
+        PdfFormField(name: 'name', label: 'Full name', kind: FormFieldKind.text, value: ''),
+        PdfFormField(name: 'city', label: 'City', kind: FormFieldKind.text, value: 'Pune'),
+        PdfFormField(name: 'agree', label: 'I agree', kind: FormFieldKind.check, value: false),
+      ],
+    );
+    await chooseOne(tester, 'Fill form', 'Application.pdf');
+    await tester.enterText(find.byKey(const Key('field-name')), 'Asha Rao');
+    await tester.tap(find.text('I agree'));
+    await tester.pump();
+    await runIt(tester);
+    expect(engine.runs.single.op, 'fill');
+    expect(engine.runs.single.args['values'], {'name': 'Asha Rao', 'agree': true});
+  });
+
+  testWidgets('fill form: a PDF without fields is explained', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Fill form', 'Letter.pdf');
+    expect(find.textContaining('no boxes to fill in'), findsOneWidget);
+  });
+
+  testWidgets('redact: draw a box, then save', (tester) async {
+    await start(tester);
+    await chooseOne(tester, 'Redact', 'Statement.pdf');
+    // Let the page picture load so the page can be measured.
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final page = find.byKey(const Key('redact-page'));
+    expect(page, findsOneWidget);
+    final topLeft = tester.getTopLeft(page);
+    await tester.dragFrom(topLeft + const Offset(4, 4), const Offset(60, 30));
+    await tester.pump();
+    await runIt(tester);
+    expect(engine.runs.single.op, 'redact');
+    final boxes = engine.runs.single.args['boxes'] as List;
+    expect(boxes, hasLength(1));
+    expect((boxes.single as Map)['page'], 0);
+  });
+
+  testWidgets('app lock covers the app until unlocked', (tester) async {
+    await start(tester, prefs: {'appLock': true}, authResult: false);
+    await tester.pump();
+    expect(find.byKey(const Key('lock-screen')), findsOneWidget);
+    expect(engine.authCalls, 1);
+
+    engine.authResult = true;
+    await tester.tap(find.byKey(const Key('unlock-app')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('lock-screen')), findsNothing);
+    expect(engine.authCalls, 2);
   });
 }

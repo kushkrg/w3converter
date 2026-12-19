@@ -60,10 +60,10 @@ object PdfOps {
         tempDir = File(context.cacheDir, "pdfbox").apply { mkdirs() }
     }
 
-    private fun memory(): MemoryUsageSetting =
+    internal fun memory(): MemoryUsageSetting =
         MemoryUsageSetting.setupMixed(24L * 1024 * 1024).setTempDir(tempDir)
 
-    private fun open(path: String, password: String? = null): PDDocument {
+    internal fun open(path: String, password: String? = null): PDDocument {
         val file = File(path)
         try {
             return if (password == null) {
@@ -76,7 +76,7 @@ object PdfOps {
         }
     }
 
-    private fun save(doc: PDDocument, output: String): Map<String, Any> {
+    internal fun save(doc: PDDocument, output: String): Map<String, Any> {
         val out = File(output)
         out.parentFile?.mkdirs()
         doc.save(out)

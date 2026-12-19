@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'screens/shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
+import 'widgets/lock_gate.dart';
 
 class W3App extends StatelessWidget {
   W3App({super.key, required this.state});
@@ -23,6 +24,7 @@ class W3App extends StatelessWidget {
           themeMode: s.themeMode,
           theme: buildTheme(Palette.light),
           darkTheme: buildTheme(Palette.dark),
+          builder: (context, child) => LockGate(child: child ?? const SizedBox()),
           home: AppShell(navigatorKey: _navigatorKey),
         ),
       ),

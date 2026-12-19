@@ -72,6 +72,9 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Document scanner: on-device, delivered by Google Play services, no camera permission.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    // Text recognition (OCR) with the models inside the app: works offline, nothing is downloaded.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
     // "Update available" prompt from Google Play.
     implementation("com.google.android.play:app-update:2.1.0")
     implementation("androidx.core:core:1.13.1")

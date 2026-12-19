@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:local_auth/local_auth.dart';
 
 import 'pdf_engine.dart';
 
@@ -82,6 +83,38 @@ class NativeEngine implements PdfEngine {
       encrypted: m['encrypted'] == true,
       bytes: (m['bytes'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  @override
+  Future<PdfForm> formFields(String path) async {
+    final m = await _call<Map<Object?, Object?>>('fields', {'path': path}) ?? const {};
+    return PdfForm(
+      fields: [
+        for (final f in (m['fields'] as List?) ?? const [])
+          if (f is Map<Object?, Object?>) ?PdfFormField.fromMap(f),
+      ],
+      xfa: m['xfa'] == true,
+    );
+  }
+
+  final _auth = LocalAuthentication();
+
+  @override
+  Future<bool> canLockApp() async {
+    try {
+      return await _auth.isDeviceSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> authenticate(String reason) async {
+    try {
+      return await _auth.authenticate(localizedReason: reason, persistAcrossBackgrounding: true);
+    } catch (_) {
+      return false;
+    }
   }
 
   @override

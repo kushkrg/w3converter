@@ -34,7 +34,14 @@ class PdfInfo {
 
 /// What a tool produced: one new file.
 class JobResult {
-  const JobResult({required this.path, required this.pages, required this.bytes, this.before});
+  const JobResult({
+    required this.path,
+    required this.pages,
+    required this.bytes,
+    this.before,
+    this.text,
+    this.report = const [],
+  });
 
   final String path;
   final int pages;
@@ -43,12 +50,85 @@ class JobResult {
   /// The input's size, for tools that report a saving (compress).
   final int? before;
 
+  /// The words in the file, for OCR (so they can be copied).
+  final String? text;
+
+  /// Short lines about what was done, for example what the privacy cleaner removed.
+  final List<String> report;
+
   static JobResult fromMap(Map<Object?, Object?> m) => JobResult(
         path: m['path'] as String,
         pages: (m['pages'] as num?)?.toInt() ?? 0,
         bytes: (m['bytes'] as num?)?.toInt() ?? 0,
         before: (m['before'] as num?)?.toInt(),
+        text: m['text'] as String?,
+        report: [for (final r in (m['report'] as List?) ?? const []) r.toString()],
       );
+}
+
+enum FormFieldKind { text, check, radio, choice }
+
+/// One fillable box of a PDF form.
+class PdfFormField {
+  const PdfFormField({
+    required this.name,
+    required this.label,
+    required this.kind,
+    this.value,
+    this.options = const [],
+    this.optionValues = const [],
+    this.multiline = false,
+    this.readOnly = false,
+    this.maxLength = -1,
+  });
+
+  /// The field's full name in the file: answers are sent back under it.
+  final String name;
+  final String label;
+  final FormFieldKind kind;
+
+  /// String for text, radio and choice; bool for check.
+  final Object? value;
+
+  /// What a radio or choice field shows.
+  final List<String> options;
+
+  /// What a choice field stores for each option (same order as [options]).
+  final List<String> optionValues;
+  final bool multiline;
+  final bool readOnly;
+  final int maxLength;
+
+  static PdfFormField? fromMap(Map<Object?, Object?> m) {
+    final kind = switch (m['type']) {
+      'text' => FormFieldKind.text,
+      'check' => FormFieldKind.check,
+      'radio' => FormFieldKind.radio,
+      'choice' => FormFieldKind.choice,
+      _ => null,
+    };
+    if (kind == null) return null;
+    List<String> strings(Object? l) => [for (final v in (l as List?) ?? const []) v.toString()];
+    return PdfFormField(
+      name: m['name'] as String? ?? '',
+      label: m['label'] as String? ?? '',
+      kind: kind,
+      value: m['value'],
+      options: strings(m['options']),
+      optionValues: strings(m['values']),
+      multiline: m['multiline'] == true,
+      readOnly: m['readOnly'] == true,
+      maxLength: (m['max'] as num?)?.toInt() ?? -1,
+    );
+  }
+}
+
+/// A PDF's form: its fields, and whether it is the kind W3Converter cannot fill (XFA).
+class PdfForm {
+  const PdfForm({required this.fields, this.xfa = false});
+
+  final List<PdfFormField> fields;
+  final bool xfa;
 }
 
 /// Why a job did not finish.
@@ -145,11 +225,20 @@ abstract class PdfEngine {
   Future<bool> openUrl(String url);
 
   Future<PdfInfo> info(String path);
+
+  /// The fillable fields of a PDF form.
+  Future<PdfForm> formFields(String path);
   Future<Uint8List> render(String path, int page, int width);
 
   /// Runs one tool. Throws [EngineException].
   Future<JobResult> run(String op, Map<String, Object?> args, {required String jobId, ProgressCallback? onProgress});
   Future<void> cancel(String jobId);
+
+  /// Whether the phone has a screen lock or fingerprint the app lock can use.
+  Future<bool> canLockApp();
+
+  /// Asks for the fingerprint, face or screen lock. True when the person passed.
+  Future<bool> authenticate(String reason);
 
   Future<UpdateInfo> checkUpdate();
   Future<bool> startUpdate({required bool immediate});

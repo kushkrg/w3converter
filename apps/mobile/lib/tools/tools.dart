@@ -11,7 +11,13 @@ enum Tool {
   compress('Compress', 'Make a PDF smaller', Icons.compress, InputKind.onePdf),
   sign('Sign', 'Add your signature', Icons.draw_outlined, InputKind.onePdf),
   protect('Protect', 'Lock with a password', Icons.lock_outline, InputKind.onePdf),
-  unlock('Unlock', 'Remove a password you know', Icons.lock_open_outlined, InputKind.onePdf);
+  unlock('Unlock', 'Remove a password you know', Icons.lock_open_outlined, InputKind.onePdf),
+  ocr('Text from scan', 'Make a scan searchable and copy its text', Icons.document_scanner_outlined, InputKind.onePdf),
+  fillForm('Fill form', 'Type into a PDF form', Icons.edit_note, InputKind.onePdf),
+  redact('Redact', 'Black out private details for good', Icons.format_color_fill, InputKind.onePdf),
+  clean('Privacy clean', 'Remove author, GPS and hidden data', Icons.cleaning_services_outlined, InputKind.onePdf),
+  pageNumbers('Page numbers', 'Number every page', Icons.format_list_numbered, InputKind.onePdf),
+  watermark('Watermark', 'Write text across every page', Icons.branding_watermark_outlined, InputKind.onePdf);
 
   const Tool(this.title, this.subtitle, this.icon, this.input);
 
@@ -30,6 +36,12 @@ enum Tool {
         Tool.sign => 'Sign and save',
         Tool.protect => 'Lock PDF',
         Tool.unlock => 'Remove password',
+        Tool.ocr => 'Read text',
+        Tool.fillForm => 'Save filled form',
+        Tool.redact => 'Redact and save',
+        Tool.clean => 'Clean PDF',
+        Tool.pageNumbers => 'Add page numbers',
+        Tool.watermark => 'Add watermark',
       };
 
   /// Tools that can start from one PDF the user already has open.

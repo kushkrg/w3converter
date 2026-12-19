@@ -2,7 +2,7 @@ name: w3converter
 description: "W3Converter: offline PDF tools. Every file stays on the phone."
 publish_to: 'none'
 
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.10.7
@@ -13,6 +13,8 @@ dependencies:
   provider: ^6.1.5
   shared_preferences: ^2.5.3
   path_provider: ^2.1.5
+  # Fingerprint / face / screen-lock check for the app lock. On the phone only.
+  local_auth: 3.0.2
 
 dev_dependencies:
   flutter_test:
@@ -33,3 +35,6 @@ flutter:
   assets:
     - assets/images/logo.png
     - assets/licenses/Inter-OFL.txt
+    - assets/licenses/NotoSansDevanagari-OFL.txt
+    # Used by the Android side to write Hindi OCR text into PDFs.
+    - assets/fonts/NotoSansDevanagari-Regular.ttf

@@ -116,6 +116,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PdfOps.init(this)
+        PdfExtras.init(this)
         updates = AppUpdateManagerFactory.create(this)
         updates.registerListener(installListener)
         clearOldPicks()
@@ -221,6 +222,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
             "info" -> runJob(null, result) { _ -> PdfOps.info(arg(call, "path")) }
+            "fields" -> runJob(null, result) { _ -> PdfExtras.formFields(arg(call, "path")) }
             "run" -> {
                 val id = call.argument<String>("job") ?: ""
                 val op = call.argument<String>("op") ?: ""
@@ -262,6 +264,22 @@ class MainActivity : FlutterFragmentActivity() {
             "stamp" -> PdfOps.stamp(
                 s("input"), s("output"), i("page", 0), s("image"),
                 f("x"), f("y"), f("w"), f("h"), a["password"] as? String
+            )
+            "ocr" -> PdfExtras.ocr(s("input"), s("output"), a["hindi"] == true, job)
+            "redact" -> PdfExtras.redact(s("input"), s("output"), a["boxes"] as List<Map<String, Any>>, job)
+            "fill" -> PdfExtras.fillForm(
+                s("input"), s("output"), a["values"] as? Map<String, Any?> ?: emptyMap(), a["flatten"] == true
+            )
+            "clean" -> PdfExtras.clean(s("input"), s("output"), job)
+            "numbers" -> PdfExtras.pageNumbers(
+                s("input"), s("output"), a["position"] as? String ?: "bottom-center",
+                a["format"] as? String ?: "n", i("start", 1), a["skipFirst"] == true,
+                (a["size"] as? Number)?.toFloat() ?: 11f, job
+            )
+            "watermark" -> PdfExtras.watermark(
+                s("input"), s("output"), s("text"), (a["opacity"] as? Number)?.toFloat() ?: 0.25f,
+                (a["scale"] as? Number)?.toFloat() ?: 0.6f, a["diagonal"] != false,
+                a["color"] as? String ?: "grey", job
             )
             else -> throw IllegalArgumentException("unknown tool $op")
         }

@@ -84,6 +84,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('app-lock'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              secondary: const Icon(Icons.fingerprint),
+              title: const Text('App lock'),
+              subtitle: const Text('Ask for your fingerprint, face or screen lock to open W3Converter'),
+              value: state.appLock,
+              onChanged: (on) async {
+                final problem = await state.setAppLock(on);
+                if (problem != null && context.mounted) showMessage(context, problem);
+              },
+            ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               leading: const Icon(Icons.policy_outlined),
